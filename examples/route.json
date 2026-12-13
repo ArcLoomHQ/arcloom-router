@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "revision": "fallback-v1",
+  "profile": "shipping",
+  "limits": {
+    "steps": 4
+  },
+  "context": {
+    "limit": 8192,
+    "reserve_output": 256
+  },
+  "model": {
+    "name": "routed-chat",
+    "options": {
+      "models": [
+        {
+          "base_url": "http://127.0.0.1:8080/v1",
+          "model": "local",
+          "timeout": 3
+        },
+        {
+          "base_url": "http://127.0.0.1:8081/v1",
+          "model": "second",
+          "timeout": 5
+        }
+      ],
+      "long_at": 300
+    }
+  }
+}
