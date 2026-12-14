@@ -2,7 +2,7 @@
 
 根据请求选择候选模型，让临时故障切换遵守宿主的计数和请求预算。
 
-**Python 3.9+** · [版本 0.1.0](pyproject.toml) · [源码](src/) · [ArcLoom 内核](https://github.com/ArcLoomHQ/arcloom) · [Apache-2.0](LICENSE)
+**Python 3.9+** · [版本 0.1.1](pyproject.toml) · [源码](src/) · [ArcLoom 内核](https://github.com/ArcLoomHQ/arcloom) · [Apache-2.0](LICENSE)
 
 ## 安装
 
@@ -36,6 +36,10 @@ large
 ```
 
 ## 使用说明
+
+### 限制候选
+
+`allowed(task, model)` 可按数据范围拒绝不适合的备用端点，required 指定能力。rank 可按价格或质量计算排序键。failure_limit 和 cooldown 控制临时错误的跳过期，backoff 启用带随机抖动的等待。鉴权失败直接停止。路由列表内没有合格模型时返回 no_eligible_model。
 
 用 `Router([primary, alternate], long_at=300)` 装到 Profile.model。请求达到指定字符数时优先第二个模型。运行时仅对传输错误、超时、429 和选定的 5xx 按序切换，每个候选至多一次。每次重新准备上下文、扣除模型步数并记录真实模型名。鉴权失败、无效动作和残缺帧停止。切换会将同一份允许的资料发送给后备端点，配置前确认数据范围。直接调用 decide 只用首选模型。
 

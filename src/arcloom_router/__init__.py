@@ -2,13 +2,29 @@
 
 import math
 import os
+from random import uniform
+from threading import Lock
+from time import monotonic
 from urllib.parse import urlsplit
 
 from arcloom_chat_completions import ChatModel
 
 
 class Router:
-    def __init__(self, models, *, long_at=None):
+    def __init__(self, models, *, long_at=None, required=(), allowed=None,
+                 failure_limit=3, cooldown=30, backoff=0, rank=None, clock=monotonic):
+        if type(failure_limit) is not int or failure_limit <= 0 or any(
+                type(n) not in (int, float) or not math.isfinite(n) or n < 0 for n in (cooldown, backoff)):
+            raise ValueError("Invalid health policy")
+        self._lock = Lock()
+        self._health = {}
+        self.clock = clock
+        self.failure_limit = failure_limit
+        self.cooldown = cooldown
+        self.backoff = backoff
+        self.required = frozenset(required)
+        self.allowed = allowed
+        self.rank = rank
         self.models = tuple(models)
         if not self.models or any(not callable(getattr(model, "decide", None)) for model in self.models):
             raise ValueError("Expected a nonempty model list")
@@ -18,18 +34,39 @@ class Router:
         self.name = "router@1/" + "/".join(model.name for model in self.models) + f"/{long_at}"
 
     def candidates(self, task):
+        choices = self.models
         if self.long_at is not None and len(task.request) >= self.long_at:
-            return (self.models[1], self.models[0], *self.models[2:])
-        return self.models
+            choices = (self.models[1], self.models[0], *self.models[2:])
+        if self.rank is not None:
+            choices = sorted(choices, key=lambda model: self.rank(task, model))
+        options = [m for m in choices if self.required.issubset(getattr(m, "capabilities", ()))
+                   and (self.allowed is None or self.allowed(task, m))]
+        with self._lock:
+            return tuple(m for m in options if self._health.get(id(m), (0, 0))[1] <= self.clock())
+
+    def delay(self, index):
+        return uniform(0, min(30, self.backoff * 2 ** min(index, 10)))
+
+    def record(self, model, error):
+        with self._lock:
+            if error is None:
+                self._health.pop(id(model), None)
+            elif self.retryable(error):
+                count = self._health.get(id(model), (0, 0))[0] + 1
+                until = self.clock() + self.cooldown if count >= self.failure_limit else 0
+                self._health[id(model)] = (count, until)
 
     def retryable(self, error):
         return str(error) in {
-            "request_timeout", "transport_error", "http_429", "http_500", "http_502", "http_503", "http_504",
+            "first_byte_timeout", "idle_timeout", "request_timeout", "transport_error", "http_429", "http_500", "http_502", "http_503", "http_504",
         }
 
     def decide(self, context):
         """Direct calls only select the first route. Use Profile for managed failover."""
-        return self.candidates(context.task)[0].decide(context)
+        choices = self.candidates(context.task)
+        if not choices:
+            raise ValueError("No eligible model")
+        return choices[0].decide(context)
 
 
 def chat_model(base_url, model, *, key_env=None, timeout=30, **options):
@@ -47,5 +84,6 @@ def chat_model(base_url, model, *, key_env=None, timeout=30, **options):
     return ChatModel(base_url, model, key, timeout, **options)
 
 
-def route(models, long_at=None):
-    return Router([chat_model(**options) for options in models], long_at=long_at)
+def route(models, long_at=None, *, backoff=0, failure_limit=3, cooldown=30, required=()):
+    return Router([chat_model(**options) for options in models], long_at=long_at,
+                  backoff=backoff, failure_limit=failure_limit, cooldown=cooldown, required=required)
