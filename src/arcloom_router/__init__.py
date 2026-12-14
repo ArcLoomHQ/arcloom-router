@@ -85,5 +85,13 @@ def chat_model(base_url, model, *, key_env=None, timeout=30, **options):
 
 
 def route(models, long_at=None, *, backoff=0, failure_limit=3, cooldown=30, required=()):
+    models = tuple(models)
+    if isinstance(required, str):
+        raise TypeError("Expected a collection of capabilities")
+    required = frozenset(required)
+    flags = {"image_input": "images", "native_tools": "native", "stream": "stream", "json": "json_mode"}
+    if not any(required <= {"chat", *(key for key, flag in flags.items() if spec.get(flag) is True)}
+               for spec in models):
+        raise ValueError("No model supports the required capabilities")
     return Router([chat_model(**options) for options in models], long_at=long_at,
                   backoff=backoff, failure_limit=failure_limit, cooldown=cooldown, required=required)
